@@ -184,7 +184,9 @@ pub fn to_picture(
         .ok_or(Error::UnsupportedFourCC(fourcc))?;
     let min_stride = match fourcc {
         FourCC::Uyvy | FourCC::Uyva | FourCC::P216 | FourCC::Pa16 => w.div_ceil(2) * 4,
-        FourCC::Yv12 | FourCC::I420 | FourCC::Nv12 => w,
+        FourCC::Yv12 | FourCC::I420 => w,
+        // The chroma rows are pairs, and as many bytes apart as the luma's.
+        FourCC::Nv12 => w.div_ceil(2) * 2,
         _ => w * 4,
     };
     if stride < min_stride || data.len() < need {
@@ -431,6 +433,17 @@ impl ColorInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nv12_of_an_odd_width_needs_a_stride_for_its_chroma() {
+        // Three pixels have two pairs of chroma, four bytes: a stride of three
+        // leaves the last row one byte short.
+        let short = to_picture(FourCC::Nv12, 3, 2, 3, &[0; 9]);
+        assert!(matches!(short, Err(Error::BadFrame(_))), "{short:?}");
+        let data = [1, 2, 3, 0, 4, 5, 6, 0, 10, 20, 11, 21];
+        let p = to_picture(FourCC::Nv12, 3, 2, 4, &data).unwrap();
+        assert_eq!(p.data, [1, 2, 3, 4, 5, 6, 10, 20, 11, 21]);
+    }
 
     #[test]
     fn uyvy_with_padded_rows_unpacks_to_planar_422() {
