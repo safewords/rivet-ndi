@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 use crate::{Error, Result};
 
 /// `NDI_LIB_FOURCC(a, b, c, d)`: the four bytes, first in the low byte.
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "a fourcc is written as a byte string, which is a reference"
+)]
 pub const fn fourcc(code: &[u8; 4]) -> u32 {
     (code[0] as u32) | ((code[1] as u32) << 8) | ((code[2] as u32) << 16) | ((code[3] as u32) << 24)
 }
@@ -404,7 +408,7 @@ mod tests {
         if let Some(p) = std::env::var_os("RIVET_NDI_LIB") {
             assert_eq!(candidates()[0], PathBuf::from(p));
         } else {
-            assert!(!candidates().is_empty());
+            assert_ne!(candidates(), [] as [std::path::PathBuf; 0]);
         }
     }
 }

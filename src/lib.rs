@@ -112,6 +112,12 @@ static RUNTIME: OnceLock<Result<Arc<ffi::Lib>>> = OnceLock::new();
 impl Ndi {
     /// Load and initialise the runtime, or hand back the one already loaded.
     /// A failure is remembered: the search is not repeated.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::RuntimeNotFound`] if no runtime library opens,
+    /// [`Error::MissingExport`] if it lacks a function this crate calls,
+    /// [`Error::InitFailed`] if it does not initialise.
     pub fn load() -> Result<Self> {
         RUNTIME
             .get_or_init(|| {
@@ -131,28 +137,41 @@ impl Ndi {
     }
 
     /// Whether a runtime can be loaded here, without failing.
+    #[must_use]
     pub fn is_available() -> bool {
         Self::load().is_ok()
     }
 
     /// The runtime's version string (`NDIlib_version`), e.g.
     /// `NDI SDK WIN64 ... 6.1.1.0`.
+    #[must_use]
     pub fn version(&self) -> String {
         // SAFETY: a static NUL-terminated string owned by the runtime.
         unsafe { cstr_to_string((self.lib.version)()) }.unwrap_or_default()
     }
 
     /// The file the runtime was loaded from.
+    #[must_use]
     pub fn path(&self) -> &Path {
         &self.lib.path
     }
 
     /// A finder: discovery runs in the background while it lives.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CreateFailed`] if the runtime makes no finder, [`Error::Nul`]
+    /// if an option holds a NUL byte.
     pub fn finder(&self, options: &FindOptions) -> Result<Finder> {
         Finder::new(Arc::clone(&self.lib), options)
     }
 
     /// Every source seen within `wait`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CreateFailed`] if the runtime makes no finder, [`Error::Nul`]
+    /// if an option holds a NUL byte.
     pub fn sources(&self, options: &FindOptions, wait: std::time::Duration) -> Result<Vec<Source>> {
         self.finder(options)?.sources_within(wait)
     }
@@ -161,6 +180,12 @@ impl Ndi {
     /// an exact name first (case-insensitive), else the only name that
     /// contains it. NDI names are `MACHINE (Stream)`, so `Stream` or
     /// `MACHINE` alone finds a source when it is the only one of its kind.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SourceNotFound`] if no name matches within `wait`,
+    /// [`Error::AmbiguousSource`] if several contain `query` and none equals
+    /// it, and as [`finder`](Self::finder).
     pub fn find_source(
         &self,
         query: &str,
@@ -171,11 +196,21 @@ impl Ndi {
     }
 
     /// Connect a receiver to `source`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CreateFailed`] if the runtime makes no receiver,
+    /// [`Error::Nul`] if a name or address holds a NUL byte.
     pub fn receiver(&self, source: &Source, options: &ReceiverOptions) -> Result<Receiver> {
         Receiver::new(Arc::clone(&self.lib), source, options)
     }
 
     /// Announce a source on the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::CreateFailed`] if the runtime makes no sender, [`Error::Nul`]
+    /// if the name or the groups hold a NUL byte.
     pub fn sender(&self, options: &SenderOptions) -> Result<Sender> {
         Sender::new(Arc::clone(&self.lib), options)
     }

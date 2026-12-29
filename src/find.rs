@@ -83,7 +83,7 @@ impl Finder {
             p_extra_ips: extra.as_ref().map_or(std::ptr::null(), |c| c.as_ptr()),
         };
         // SAFETY: the strings outlive the call, which copies them.
-        let instance = unsafe { (lib.find_create_v2)(&create) };
+        let instance = unsafe { (lib.find_create_v2)(&raw const create) };
         if instance.is_null() {
             return Err(Error::CreateFailed("NDIlib_find_create_v2"));
         }
@@ -92,18 +92,23 @@ impl Finder {
 
     /// Block until the source list changes or `timeout` passes; whether it
     /// changed.
+    #[allow(
+        clippy::must_use_candidate,
+        reason = "a caller may only want the wait, and read the list whatever it says"
+    )]
     pub fn wait(&self, timeout: Duration) -> bool {
         // SAFETY: a live instance.
         unsafe { (self.lib.find_wait_for_sources)(self.instance, millis(timeout)) }
     }
 
     /// The sources known now.
+    #[must_use]
     pub fn current(&self) -> Vec<Source> {
         let mut n = 0u32;
         // SAFETY: the array is valid until the next call on this finder or
         // its destruction; it is copied out before either.
         unsafe {
-            let p = (self.lib.find_get_current_sources)(self.instance, &mut n);
+            let p = (self.lib.find_get_current_sources)(self.instance, &raw mut n);
             if p.is_null() {
                 return Vec::new();
             }
@@ -120,6 +125,10 @@ impl Finder {
     }
 
     /// Every source seen within `wait`, sorted by name.
+    ///
+    /// # Errors
+    ///
+    /// None: the call always gives a list, an empty one if nothing was seen.
     pub fn sources_within(&self, wait: Duration) -> Result<Vec<Source>> {
         let deadline = Instant::now() + wait;
         while let Some(left) = deadline.checked_duration_since(Instant::now()) {
@@ -134,6 +143,13 @@ impl Finder {
 
     /// The one source `query` names, as soon as it appears (see
     /// [`crate::Ndi::find_source`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SourceNotFound`](crate::Error::SourceNotFound) if no name
+    /// matches within `wait`,
+    /// [`Error::AmbiguousSource`](crate::Error::AmbiguousSource) if several
+    /// contain `query` and none equals it.
     pub fn find(&self, query: &str, wait: Duration) -> Result<Source> {
         let deadline = Instant::now() + wait;
         loop {

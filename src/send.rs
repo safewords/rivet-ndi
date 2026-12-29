@@ -81,7 +81,7 @@ impl Sender {
             clock_audio: options.clock_audio,
         };
         // SAFETY: the strings outlive the call, which copies them.
-        let instance = unsafe { (lib.send_create)(&create) };
+        let instance = unsafe { (lib.send_create)(&raw const create) };
         if instance.is_null() {
             return Err(Error::CreateFailed("NDIlib_send_create"));
         }
@@ -94,11 +94,13 @@ impl Sender {
     }
 
     /// The stream name this sender announced.
+    #[must_use]
     pub fn name(&self) -> &str {
         &self.name
     }
 
     /// Receivers connected now, after waiting up to `timeout` for the first.
+    #[must_use]
     pub fn connections(&self, timeout: Duration) -> usize {
         // SAFETY: a live instance.
         unsafe { (self.lib.send_get_no_connections)(self.instance, millis(timeout)) }.max(0)
@@ -106,6 +108,12 @@ impl Sender {
     }
 
     /// Send one frame; blocks for pacing when the sender clocks video.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::UnsupportedFourCC`] for
+    /// [`FourCC::Other`](crate::FourCC::Other), [`Error::BadFrame`] if a side
+    /// or a part of the frame rate is 0, or `data` is too short.
     pub fn send_video(&mut self, frame: &OutgoingVideo<'_>) -> Result<()> {
         let (w, h) = (frame.width as usize, frame.height as usize);
         let need = frame
@@ -134,18 +142,23 @@ impl Sender {
             frame_format_type: ffi::FRAME_FORMAT_PROGRESSIVE,
             timecode: frame.timecode.unwrap_or(ffi::SEND_TIMECODE_SYNTHESIZE),
             // The runtime only reads through it during this synchronous call.
-            p_data: frame.data.as_ptr() as *mut u8,
+            p_data: frame.data.as_ptr().cast_mut(),
             line_stride_in_bytes: frame.stride as i32,
             p_metadata: std::ptr::null(),
             timestamp: 0,
         };
         // SAFETY: `data` holds the whole frame for the duration of the call.
-        unsafe { (self.lib.send_send_video_v2)(self.instance, &raw) };
+        unsafe { (self.lib.send_send_video_v2)(self.instance, &raw const raw) };
         Ok(())
     }
 
     /// Send a [`Picture`] at `frame_rate` ([`Picture::to_ndi`] picks the
     /// fourcc).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadFrame`] if a side or a part of `frame_rate` is 0, or the
+    /// picture's data is too short.
     pub fn send_picture(
         &mut self,
         picture: &Picture,
@@ -166,6 +179,10 @@ impl Sender {
     }
 
     /// Send interleaved float audio (`L R L R …`, nominal level ±1.0).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadFrame`] if `channels` or `sample_rate` is 0.
     pub fn send_audio(
         &mut self,
         sample_rate: u32,
@@ -200,20 +217,24 @@ impl Sender {
             timestamp: 0,
         };
         // SAFETY: the planes are held for the duration of the call.
-        unsafe { (self.lib.send_send_audio_v2)(self.instance, &raw) };
+        unsafe { (self.lib.send_send_audio_v2)(self.instance, &raw const raw) };
         Ok(())
     }
 
     /// Send an XML metadata frame.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Nul`](crate::Error::Nul) if `xml` holds a NUL byte.
     pub fn send_metadata(&mut self, xml: &str) -> Result<()> {
         let text: CString = c_string(xml, "the NDI metadata")?;
         let raw = ffi::MetadataFrame {
             length: (xml.len() + 1) as i32,
             timecode: ffi::SEND_TIMECODE_SYNTHESIZE,
-            p_data: text.as_ptr() as *mut _,
+            p_data: text.as_ptr().cast_mut(),
         };
         // SAFETY: the string is held for the duration of the call.
-        unsafe { (self.lib.send_send_metadata)(self.instance, &raw) };
+        unsafe { (self.lib.send_send_metadata)(self.instance, &raw const raw) };
         Ok(())
     }
 }
