@@ -41,6 +41,7 @@ pub enum FourCC {
 }
 
 impl FourCC {
+    #[must_use]
     pub fn from_raw(raw: u32) -> Self {
         const UYVY: u32 = fourcc(b"UYVY");
         const UYVA: u32 = fourcc(b"UYVA");
@@ -69,6 +70,7 @@ impl FourCC {
         }
     }
 
+    #[must_use]
     pub fn raw(self) -> u32 {
         match self {
             Self::Uyvy => fourcc(b"UYVY"),
@@ -89,6 +91,7 @@ impl FourCC {
     /// Bytes a frame of this fourcc occupies with rows `stride` apart (the
     /// stride of the first plane; the chroma planes of the planar 4:2:0
     /// layouts are half of it). `None` for a fourcc this crate does not read.
+    #[must_use]
     pub fn buffer_len(self, width: usize, height: usize, stride: usize) -> Option<usize> {
         let half_h = height.div_ceil(2);
         Some(match self {
@@ -134,14 +137,14 @@ pub enum Layout {
 
 impl Layout {
     /// Bytes a `width` x `height` picture of this layout occupies.
+    #[must_use]
     pub fn len(self, width: usize, height: usize) -> usize {
         let (cw, ch) = (width.div_ceil(2), height.div_ceil(2));
         match self {
-            Self::Yuv420p => width * height + 2 * cw * ch,
+            Self::Yuv420p | Self::Nv12 => width * height + 2 * cw * ch,
             Self::Yuv420p10le => 2 * (width * height + 2 * cw * ch),
             Self::Yuv422p => width * height + 2 * cw * height,
             Self::Yuv422p10le => 2 * (width * height + 2 * cw * height),
-            Self::Nv12 => width * height + 2 * cw * ch,
             Self::Rgba => 4 * width * height,
         }
     }
@@ -160,6 +163,11 @@ pub struct Picture {
 /// UYVY / UYVA → `Yuv422p` (the alpha dropped), P216 / PA16 → `Yuv422p10le`
 /// (rounded from 16 to 10 bits), I420 / YV12 → `Yuv420p`, NV12 → `Nv12`, and
 /// the four RGB orders → `Rgba` (BGRX / RGBX opaque).
+///
+/// # Errors
+///
+/// [`Error::BadFrame`] if a side is 0, or `stride` or `data` is too short for
+/// the picture; [`Error::UnsupportedFourCC`] for [`FourCC::Other`].
 pub fn to_picture(
     fourcc: FourCC,
     width: u32,
@@ -175,8 +183,7 @@ pub fn to_picture(
         .buffer_len(w, h, stride)
         .ok_or(Error::UnsupportedFourCC(fourcc))?;
     let min_stride = match fourcc {
-        FourCC::Uyvy | FourCC::Uyva => w.div_ceil(2) * 4,
-        FourCC::P216 | FourCC::Pa16 => w.div_ceil(2) * 4,
+        FourCC::Uyvy | FourCC::Uyva | FourCC::P216 | FourCC::Pa16 => w.div_ceil(2) * 4,
         FourCC::Yv12 | FourCC::I420 | FourCC::Nv12 => w,
         _ => w * 4,
     };
@@ -214,7 +221,7 @@ pub fn to_picture(
         }
         FourCC::P216 | FourCC::Pa16 => {
             let ten = |lo: u8, hi: u8| -> [u8; 2] {
-                let v16 = u16::from_le_bytes([lo, hi]) as u32;
+                let v16 = u32::from(u16::from_le_bytes([lo, hi]));
                 (((v16 + 32) >> 6).min(1023) as u16).to_le_bytes()
             };
             let mut y = Vec::with_capacity(2 * w * h);
@@ -222,14 +229,14 @@ pub fn to_picture(
             let mut v = Vec::with_capacity(2 * cw * h);
             for r in 0..h {
                 let row = &data[r * stride..r * stride + 2 * w];
-                for s in row.as_chunks::<2>().0.iter() {
+                for s in row.as_chunks::<2>().0 {
                     y.extend_from_slice(&ten(s[0], s[1]));
                 }
             }
             let uv = &data[stride * h..];
             for r in 0..h {
                 let row = &uv[r * stride..r * stride + 4 * cw];
-                for s in row.as_chunks::<4>().0.iter() {
+                for s in row.as_chunks::<4>().0 {
                     u.extend_from_slice(&ten(s[0], s[1]));
                     v.extend_from_slice(&ten(s[2], s[3]));
                 }
@@ -264,11 +271,7 @@ pub fn to_picture(
             let opaque = matches!(fourcc, FourCC::Bgrx | FourCC::Rgbx);
             let mut out = Vec::with_capacity(4 * w * h);
             for r in 0..h {
-                for px in data[r * stride..r * stride + 4 * w]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                {
+                for px in data[r * stride..r * stride + 4 * w].as_chunks::<4>().0 {
                     let (red, blue) = if swap { (px[2], px[0]) } else { (px[0], px[2]) };
                     out.extend_from_slice(&[red, px[1], blue, if opaque { 255 } else { px[3] }]);
                 }
@@ -290,6 +293,10 @@ impl Picture {
     /// bytes: `Yuv420p` as I420 and `Nv12` as NV12 (the same bytes),
     /// `Yuv422p` as UYVY, the 10-bit layouts as P216 (4:2:0 chroma repeated
     /// down to 4:2:2), `Rgba` as RGBA.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadFrame`] if `data` is too short for the layout and size.
     pub fn to_ndi(&self) -> Result<(FourCC, usize, Vec<u8>)> {
         let (w, h) = (self.width as usize, self.height as usize);
         let need = self.layout.len(w, h);
@@ -390,6 +397,7 @@ pub struct ColorInfo {
 
 impl ColorInfo {
     /// The `ndi_color_info` element in `metadata`, if any.
+    #[must_use]
     pub fn parse(metadata: &str) -> Option<Self> {
         let start = metadata.find("<ndi_color_info")?;
         let rest = &metadata[start + "<ndi_color_info".len()..];
